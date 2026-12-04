@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeViewClicked|typeViewFocused"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeViewClicked"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows|flagIncludeNotImportantViews"
     android:canRetrieveWindowContent="true"
     android:canPerformGestures="true"
     android:description="@string/accessibility_service_description"
-    android:notificationTimeout="100" />
+    android:notificationTimeout="100"
+    android:packageNames="com.netflix.mediaclient,com.netflix.ninja,com.crunchyroll.crunchyroid,com.crunchyroll.crunchyrollapp,com.amazon.avod.thirdpartyclient,com.amazon.avod,com.amazon.amazonvideo.livingroom,com.wbd.stream,com.hbo.hbonow,com.hbomax,com.disney.disneyplus,com.google.android.youtube,com.google.android.youtube.tv,com.globo.globotv" />

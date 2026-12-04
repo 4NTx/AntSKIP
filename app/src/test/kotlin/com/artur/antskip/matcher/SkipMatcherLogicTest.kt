@@ -212,6 +212,45 @@ class SkipMatcherLogicTest {
                 screenContext = playerContext,
             ),
         )
+        assertEquals(
+            SkipAction.CREDITS,
+            matcher.matchAction(
+                text = "pular creditos",
+                viewId = "com.crunchyroll.crunchyroid:id/player_control_skip_credits",
+                provider = StreamingProvider.CRUNCHYROLL,
+                screenContext = playerContext,
+            ),
+        )
+    }
+
+    @Test
+    fun countdownSkipCreditsNotBlockedWhileScrubTimesRemainBlocked() {
+        val playerContext = matcher.analyzeScreenContext(emptyList())
+        assertEquals(
+            SkipAction.CREDITS,
+            matcher.matchAction(
+                text = "pular creditos 5s",
+                viewId = null,
+                provider = StreamingProvider.CRUNCHYROLL,
+                screenContext = playerContext,
+            ),
+        )
+        assertNull(
+            matcher.matchAction(
+                text = "skip 10s",
+                viewId = null,
+                provider = StreamingProvider.CRUNCHYROLL,
+                screenContext = playerContext,
+            ),
+        )
+        assertNull(
+            matcher.matchAction(
+                text = "10s",
+                viewId = null,
+                provider = StreamingProvider.CRUNCHYROLL,
+                screenContext = playerContext,
+            ),
+        )
     }
 
     @Test

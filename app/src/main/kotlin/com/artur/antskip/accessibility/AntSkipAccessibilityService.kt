@@ -26,12 +26,25 @@ class AntSkipAccessibilityService : AccessibilityService() {
     private var lastClickAtMillis = 0L
     private var lastTargetSignature: String? = null
     private var lastSameTargetClickAtMillis = 0L
+    private var sameTargetAttempts = 0
+    private var lastAttemptWasGesture = false
+    private var activeProviderPackage: String? = null
+    private var recheckScheduled = false
+
+    private val recheckRunnable = Runnable {
+        recheckScheduled = false
+        val pkg = activeProviderPackage ?: return@Runnable
+        val provider = StreamingProvider.fromPackageName(pkg) ?: return@Runnable
+        if (!preferences.isAutomationEnabled || !preferences.isProviderEnabled(provider)) return@Runnable
+        processCurrentWindows(provider)
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         val info = serviceInfo ?: AccessibilityServiceInfo()
         info.notificationTimeout = SERVICE_NOTIFICATION_TIMEOUT_MS
+        info.packageNames = StreamingProvider.allSupportedPackages().toTypedArray()
         info.flags = info.flags or
             AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
             AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
@@ -43,6 +56,8 @@ class AntSkipAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         super.onDestroy()
+        mainHandler.removeCallbacksAndMessages(null)
+        recheckScheduled = false
         if (instance == this) {
             instance = null
         }
@@ -69,22 +84,62 @@ class AntSkipAccessibilityService : AccessibilityService() {
             provider = StreamingProvider.fromPackageName(rootPackage) ?: return
         }
 
+        activeProviderPackage = provider.packageName
+
         if (!preferences.isAutomationEnabled || !preferences.isProviderEnabled(provider)) {
             return
         }
 
         val now = SystemClock.elapsedRealtime()
-        if (now - lastClickAtMillis < CLICK_COOLDOWN_MS) return
-
-        val root = rootInActiveWindow ?: return
-
-        val match = matcher.findTarget(root, provider) ?: return
-        val signature = buildTargetSignature(provider, match)
-        if (signature == lastTargetSignature && now - lastSameTargetClickAtMillis < SAME_TARGET_COOLDOWN_MS) {
+        val elapsedSinceLastClick = now - lastClickAtMillis
+        if (elapsedSinceLastClick < CLICK_COOLDOWN_MS) {
+            scheduleRecheck(CLICK_COOLDOWN_MS - elapsedSinceLastClick + RECHECK_BUFFER_MS)
             return
         }
 
-        val standardClicked = match.targets.any { it.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
+        processCurrentWindows(provider)
+    }
+
+    private fun processCurrentWindows(provider: StreamingProvider) {
+        val now = SystemClock.elapsedRealtime()
+        val activeRoot = rootInActiveWindow ?: return
+        val activePackage = activeRoot.packageName?.toString().orEmpty()
+        if (activePackage.isNotBlank() && StreamingProvider.fromPackageName(activePackage) != provider) {
+            return
+        }
+
+        val match = findTargetAcrossWindows(activeRoot, provider)
+        if (match == null) {
+            if (lastTargetSignature != null && now - lastSameTargetClickAtMillis >= CLICK_COOLDOWN_MS) {
+                lastTargetSignature = null
+                sameTargetAttempts = 0
+                lastAttemptWasGesture = false
+            }
+            return
+        }
+
+        val signature = buildTargetSignature(provider, match)
+        if (signature != lastTargetSignature) {
+            sameTargetAttempts = 0
+            lastAttemptWasGesture = false
+        } else {
+            val elapsedSameTarget = now - lastSameTargetClickAtMillis
+            if (sameTargetAttempts >= MAX_SAME_TARGET_ATTEMPTS) {
+                if (elapsedSameTarget < SAME_TARGET_STUCK_COOLDOWN_MS) return
+                sameTargetAttempts = 0
+                lastAttemptWasGesture = false
+            } else if (elapsedSameTarget < CLICK_COOLDOWN_MS) {
+                scheduleRecheck(CLICK_COOLDOWN_MS - elapsedSameTarget + RECHECK_BUFFER_MS)
+                return
+            }
+        }
+
+        val forceGestureRetry = sameTargetAttempts >= 1 && !lastAttemptWasGesture && canUseGestureFallback(match)
+        val standardClicked = if (forceGestureRetry) {
+            false
+        } else {
+            match.targets.any { it.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
+        }
         val gestureClicked = !standardClicked && canUseGestureFallback(match) && tapBounds(provider, match.action, match.gestureBounds)
         val success = standardClicked || gestureClicked
 
@@ -92,11 +147,46 @@ class AntSkipAccessibilityService : AccessibilityService() {
             lastClickAtMillis = now
             lastTargetSignature = signature
             lastSameTargetClickAtMillis = now
-            preferences.appendDiagnosticLog("PULOU ${match.action.label} no ${provider.label} ('${match.matchedText}')")
-            showSkipToast(match.action)
-        } else if (match.targets.isNotEmpty() || gestureClicked) {
+            sameTargetAttempts++
+            lastAttemptWasGesture = gestureClicked
+
+            if (sameTargetAttempts == 1) {
+                preferences.appendDiagnosticLog("PULOU ${match.action.label} no ${provider.label} ('${match.matchedText}')")
+                showSkipToast(match.action)
+            } else {
+                preferences.appendDiagnosticLog("Reenviou toque por gesto em ${match.action.label} no ${provider.label} ('${match.matchedText}')")
+            }
+
+            if (sameTargetAttempts < MAX_SAME_TARGET_ATTEMPTS || gestureClicked) {
+                scheduleRecheck(RECHECK_DELAY_MS)
+            }
+        } else if (match.targets.isNotEmpty() || canUseGestureFallback(match)) {
             preferences.appendDiagnosticLog("Falha ao tocar em: ${match.action.label} no ${provider.label} ('${match.matchedText}')")
         }
+    }
+
+    private fun findTargetAcrossWindows(activeRoot: AccessibilityNodeInfo, provider: StreamingProvider): SkipMatcher.MatchResult? {
+        matcher.findTarget(activeRoot, provider)?.let { return it }
+        val appWindows = try {
+            windows
+        } catch (_: Exception) {
+            null
+        } ?: return null
+
+        for (window in appWindows) {
+            val windowRoot = window.root ?: continue
+            if (windowRoot == activeRoot) continue
+            val pkg = windowRoot.packageName?.toString().orEmpty()
+            if (StreamingProvider.fromPackageName(pkg) != provider) continue
+            matcher.findTarget(windowRoot, provider)?.let { return it }
+        }
+        return null
+    }
+
+    private fun scheduleRecheck(delayMs: Long) {
+        if (recheckScheduled) return
+        recheckScheduled = true
+        mainHandler.postDelayed(recheckRunnable, maxOf(100L, delayMs))
     }
 
     private fun buildTargetSignature(provider: StreamingProvider, match: SkipMatcher.MatchResult): String =
@@ -140,8 +230,11 @@ class AntSkipAccessibilityService : AccessibilityService() {
             private set
 
         private const val SERVICE_NOTIFICATION_TIMEOUT_MS = 100L
-        private const val CLICK_COOLDOWN_MS = 2_000L
-        private const val SAME_TARGET_COOLDOWN_MS = 10_000L
+        private const val CLICK_COOLDOWN_MS = 1_500L
+        private const val RECHECK_DELAY_MS = 2_200L
+        private const val RECHECK_BUFFER_MS = 120L
+        private const val MAX_SAME_TARGET_ATTEMPTS = 2
+        private const val SAME_TARGET_STUCK_COOLDOWN_MS = 12_000L
         private const val GESTURE_TAP_DURATION_MS = 60L
     }
 }

@@ -268,22 +268,36 @@ class SkipMatcher(
     fun isBlocked(text: String, viewId: String? = null): Boolean {
         if (!viewId.isNullOrBlank()) {
             val lowerId = viewId.lowercase(Locale.ROOT)
-            if (BLOCKED_VIEW_IDS.any { lowerId.contains(it) }) {
+            if (BLOCKED_EXACT_VIEW_IDS.any { lowerId.contains(it) }) {
+                return true
+            }
+            val looksLikeSkipId = lowerId.contains("skip") || lowerId.contains("pular")
+            if (!looksLikeSkipId && BLOCKED_CONTAINER_VIEW_IDS.any { lowerId.contains(it) }) {
                 return true
             }
         }
 
         if (text.isBlank()) return false
 
-        if (SCRUB_TIME_REGEX.containsMatchIn(text) && !hasEndPromptText(text)) {
-            return true
-        }
-
         if (SkipPhraseBank.containsAnyWord(text, BLOCKED_DISMISS_WORDS)) {
             return true
         }
 
-        return BLOCKED_TRANSPORT_WORDS.any { SkipPhraseBank.containsWholePhrase(text, it) }
+        if (BLOCKED_TRANSPORT_WORDS.any { SkipPhraseBank.containsWholePhrase(text, it) }) {
+            return true
+        }
+
+        if (SCRUB_TIME_REGEX.containsMatchIn(text) && !hasEndPromptText(text) && !hasExplicitMultiWordSkipPhrase(text)) {
+            return true
+        }
+
+        return false
+    }
+
+    private fun hasExplicitMultiWordSkipPhrase(text: String): Boolean {
+        val matched = phraseBank.match(text) ?: return false
+        return text !in GENERIC_SINGLE_WORD_SKIP_PHRASES && matched != SkipAction.NEXT_EPISODE ||
+            hasEndPromptText(text)
     }
 
     private fun AccessibilityNodeInfo.clickCandidates(
@@ -432,7 +446,7 @@ class SkipMatcher(
         }
 
     private companion object {
-        const val MAX_VISITED_NODES = 350
+        const val MAX_VISITED_NODES = 600
         const val MAX_PARENT_CLIMB_DEPTH = 6
         const val MIN_BUTTON_DIMENSION_PX = 16
         const val MAX_BUTTON_WIDTH_RATIO = 0.85f
@@ -442,7 +456,7 @@ class SkipMatcher(
         val SCRUB_TIME_REGEX = Regex("""\b\d+\s*(s|seg|segundos?|seconds?|sec)\b""")
         val TIMESTAMP_REGEX = Regex("""\b\d{1,2}:\d{2}(:\d{2})?\b""")
 
-        val BLOCKED_VIEW_IDS = setOf(
+        val BLOCKED_EXACT_VIEW_IDS = setOf(
             "exo_ffwd",
             "exo_rew",
             "exo_next",
@@ -462,22 +476,25 @@ class SkipMatcher(
             "btn_rew",
             "btn_next",
             "btn_prev",
-            "transport_controls",
-            "media_control",
-            "player_control",
             "scrub",
             "seek_bar",
             "progress_bar",
             "previous_episode",
             "prev_episode",
             "episodio_anterior",
-            "close",
-            "dismiss",
-            "cancel",
             "bottom_nav",
             "bottom_navigation",
             "navigation_bar",
             "tab_layout",
+        )
+
+        val BLOCKED_CONTAINER_VIEW_IDS = setOf(
+            "transport_controls",
+            "media_control",
+            "player_control",
+            "close",
+            "dismiss",
+            "cancel",
         )
 
         val BLOCKED_DISMISS_WORDS = setOf(
