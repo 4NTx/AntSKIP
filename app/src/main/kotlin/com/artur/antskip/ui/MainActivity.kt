@@ -296,6 +296,7 @@ class MainActivity : Activity() {
             context = this,
             onOpenSimulator = { SimulatorDialog(this, preferences).show() },
             onOpenDiagnostics = { DiagnosticsDialog(this, preferences).show { updateStatus() } },
+            onDisableAccessibility = { disableAccessibilityManually() },
             onCheckUpdates = { showUpdateDialog() },
         ).createView()
         rootLayout.addView(tools)
@@ -386,6 +387,20 @@ class MainActivity : Activity() {
         } catch (_: Exception) {
             false
         }
+
+    private fun disableAccessibilityManually() {
+        if (!isAccessibilityServiceEnabled()) {
+            openAccessibilitySettings()
+            return
+        }
+        val disabled = AntSkipAccessibilityService.instance?.disableService() == true
+        if (disabled) {
+            Toast.makeText(this, "Acessibilidade desligada. Religue manualmente quando quiser.", Toast.LENGTH_SHORT).show()
+            headerStatusBadge.postDelayed({ updateStatus() }, 350L)
+        } else {
+            openAccessibilitySettings()
+        }
+    }
 
     private fun openAccessibilitySettings() {
         try {

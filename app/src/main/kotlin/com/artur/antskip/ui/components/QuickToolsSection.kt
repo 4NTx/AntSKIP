@@ -19,6 +19,7 @@ class QuickToolsSection(
     private val context: Context,
     private val onOpenSimulator: () -> Unit,
     private val onOpenDiagnostics: () -> Unit,
+    private val onDisableAccessibility: () -> Unit,
     private val onCheckUpdates: () -> Unit,
 ) {
     fun createView(): LinearLayout =
@@ -73,6 +74,15 @@ class QuickToolsSection(
                             }
                         }
                     },
+                ),
+            )
+            addView(AntTheme.divider(context))
+            addView(
+                toolRow(
+                    tag = "OFF",
+                    title = "Desligar Acessibilidade",
+                    subtitle = "Desativa o serviço agora (para religar manual depois)",
+                    onClick = onDisableAccessibility,
                 ),
             )
             addView(AntTheme.divider(context))

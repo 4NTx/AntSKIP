@@ -72,6 +72,14 @@ class AntSkipAccessibilityService : AccessibilityService() {
             performGlobalAction(GLOBAL_ACTION_HOME)
         }
 
+    fun disableService(): Boolean =
+        try {
+            disableSelf()
+            true
+        } catch (_: Exception) {
+            false
+        }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val eventPackage = event?.packageName?.toString().orEmpty()
         var provider = StreamingProvider.fromPackageName(eventPackage)
